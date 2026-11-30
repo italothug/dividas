@@ -738,7 +738,7 @@ function LedgerWorkspace({ controller }) {
                     <ChevronDown size={13} className="chevron-rot" aria-hidden="true" />
                   </button>
 
-                  <div className={`popover-menu ${moreOpen ? 'is-open' : ''}`} role="menu">
+                  <div className={`popover-menu ${moreOpen ? 'open' : ''}`} role="menu">
                     <button
                       type="button"
                       role="menuitem"
