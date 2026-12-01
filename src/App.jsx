@@ -31,7 +31,7 @@ import { deleteEntries, undoDeletion, editEntries, backupSummary, postponeIncome
 import { cardDetailSummary, financialSummary, parseCurrency, validateLedgerState } from './lib/ledger'
 import Debtors from './Debtors'
 import CardDetails from './CardDetails'
-import { scheduleCard, scheduleIncome, ensureMonths, validInstallments } from './lib/planning'
+import { scheduleCard, scheduleExpense, scheduleIncome, ensureMonths, validInstallments } from './lib/planning'
 
 const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
 const OUT_TYPES = {
@@ -282,8 +282,9 @@ function LedgerWorkspace({ controller }) {
       setStatus('Os subvalores não podem ultrapassar o total do cartão.')
       return
     }
+    const parcelaAtual = expense.tipo === 'divida' ? Number(expense.parcelaAtual || 1) : 1
     const parcelaTotal = expense.tipo === 'divida' ? Number(expense.parcelas) : 1
-    if (!validInstallments({ parcelaAtual: 1, parcelaTotal })) {
+    if (!validInstallments({ parcelaAtual, parcelaTotal })) {
       setStatus('Informe de 1 a 120 parcelas.')
       return
     }
@@ -293,21 +294,20 @@ function LedgerWorkspace({ controller }) {
       valor,
       tipo: expense.tipo,
       paga: false,
-      parcelaAtual: 1,
+      parcelaAtual,
       parcelaTotal,
       detalhes: details
     }
-    if (expense.tipo === 'cartao') {
-      try {
-        if (!persist(scheduleCard(state, key, item))) return
-      } catch (error) {
-        setStatus(error.message)
-        return
-      }
-    } else if (!updateMonth(m => ({ ...m, saidas: [...m.saidas, item] }))) {
+    try {
+      const next = expense.tipo === 'cartao'
+        ? scheduleCard(state, key, item)
+        : scheduleExpense(state, key, item)
+      if (!persist(next)) return
+    } catch (error) {
+      setStatus(error.message)
       return
     }
-    setExpense({ desc: '', valor: '', tipo: 'fixa', parcelas: 1, detalhes: [] })
+    setExpense({ desc: '', valor: '', tipo: 'fixa', parcelas: 1, parcelaAtual: 1, detalhes: [] })
     setNewExpenseOpen(false)
   }
 
@@ -560,6 +560,7 @@ function LedgerWorkspace({ controller }) {
             <span className={`sync-dot ${!online ? 'is-offline' : !session ? 'is-local' : ''}`} aria-hidden="true" />
             <span>{syncLabel}</span>
           </div>
+          <span className="version-tag">v2.1</span>
         </div>
       </aside>
 
@@ -1364,7 +1365,7 @@ function EditDrawer({ edit, monthTitle, onSave, onClose }) {
   const [item, setItem] = useState({ ...edit.item })
   const [value, setValue] = useState(String(edit.item.valor).replace('.', ','))
   const [error, setError] = useState('')
-  const [scope, setScope] = useState('one')
+  const [scope, setScope] = useState(edit.item.tipo === 'cartao' ? 'future' : 'one')
   const types = expense ? OUT_TYPES : IN_TYPES
   const ref = useRef(null)
 

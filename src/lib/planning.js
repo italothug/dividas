@@ -5,6 +5,35 @@ export function addMonths(key, count = 1) {
   return monthOf(new Date(year, month - 1 + count, 1))
 }
 const validMonth = value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
+const normDesc = value => String(value || '').trim().toLowerCase()
+const isCanceled = (state, kind, origin, month) =>
+  (state.cancellations || []).some(c => c.kind === kind && c.origin === origin && month >= c.from && month <= c.to)
+
+function findMatchingCard(saidas, origin, desc) {
+  return saidas.find(s => s.tipo === 'cartao' && (s.origemId || s.id) === origin)
+    || saidas.find(s => s.tipo === 'cartao' && normDesc(s.desc) === normDesc(desc))
+}
+
+function hasEquivalentDetail(details = [], candidate) {
+  const candidateOrigin = candidate.origemId || candidate.id
+  return details.some(d =>
+    (d.origemId || d.id) === candidateOrigin
+    || (normDesc(d.desc) === normDesc(candidate.desc)
+      && (d.parcelaAtual || 1) === (candidate.parcelaAtual || 1)
+      && (d.parcelaTotal || 1) === (candidate.parcelaTotal || 1))
+  )
+}
+
+function hasEquivalentEntry(entries = [], candidate, nextInstallment) {
+  const candidateOrigin = candidate.origemId || candidate.id
+  return entries.some(entry => {
+    if ((entry.origemId || entry.id) === candidateOrigin) return true
+    if (entry.adiada || entry.tipo !== candidate.tipo || normDesc(entry.desc) !== normDesc(candidate.desc)) return false
+    if (candidate.tipo === 'fixa') return true
+    return (entry.parcelaAtual || 1) === nextInstallment && (entry.parcelaTotal || 1) === (candidate.parcelaTotal || 1)
+  })
+}
+
 export function validInstallments(item) {
   const current = item.parcelaAtual ?? 1
   const total = item.parcelaTotal ?? 1
@@ -32,12 +61,15 @@ export function ensureMonths(state, from, through, makeId = () => crypto.randomU
         parcelaAtual: 1, parcelaTotal: 1, detalhes: details }]
     })
     const carry = (kind, eligible) => {
-      const origins = new Set(existing[kind].map(i => i.origemId || i.id))
-      return previous[kind].filter(i => eligible(i) && !origins.has(i.origemId || i.id) && !(state.cancellations || []).some(c => c.kind === kind && c.origin === (i.origemId || i.id) && month >= c.from && month <= c.to)).map(i => ({
-        ...i, id: makeId(), origemId: i.origemId || i.id,
-        ...(kind === 'saidas' ? { paga: false } : { recebida: false }),
-        ...(i.tipo === 'fixa' ? {} : { parcelaAtual: (i.parcelaAtual || 1) + 1 }),
-      }))
+      return previous[kind]
+        .filter(i => eligible(i)
+          && !hasEquivalentEntry(existing[kind], i, i.tipo === 'fixa' ? 1 : (i.parcelaAtual || 1) + 1)
+          && !isCanceled(state, kind, i.origemId || i.id, month))
+        .map(i => ({
+          ...i, id: makeId(), origemId: i.origemId || i.id,
+          ...(kind === 'saidas' ? { paga: false } : { recebida: false }),
+          ...(i.tipo === 'fixa' ? {} : { parcelaAtual: (i.parcelaAtual || 1) + 1 }),
+        }))
     }
     dados[month] = { ...existing,
       saidas: [...existing.saidas, ...carry('saidas', i => !cards.some(card => card.origemId === (i.origemId || i.id)) && (i.tipo === 'fixa' || i.parcelaTotal > (i.parcelaAtual || 1))), ...cards],
@@ -53,6 +85,33 @@ export function scheduleIncome(state, key, item) {
   return ensureMonths(next, key, addMonths(key, (item.parcelaTotal || 1) - (item.parcelaAtual || 1)))
 }
 
+export function scheduleExpense(state, key, item, makeId = () => crypto.randomUUID()) {
+  if (!validInstallments(item)) throw new Error('Informe parcelas entre 1 e 120; a atual não pode superar o total.')
+  const origin = item.origemId || item.id
+  const source = { ...item, origemId: origin }
+  const dados = { ...state.dados, [key]: { ...state.dados[key], saidas: [...state.dados[key].saidas, source] } }
+  const next = { ...state, dados }
+  if (source.tipo === 'divida') {
+    const start = source.parcelaAtual || 1
+    const total = source.parcelaTotal || 1
+    const remaining = total - start
+    for (let offset = 1; offset <= remaining; offset++) {
+      const month = addMonths(key, offset)
+      if (isCanceled(state, 'saidas', origin, month) || !dados[month]) continue
+      if (hasEquivalentEntry(dados[month].saidas, source, start + offset)) continue
+      dados[month] = {
+        ...dados[month],
+        saidas: [...dados[month].saidas, { ...source, id: makeId(), origemId: origin, paga: false, parcelaAtual: start + offset }],
+      }
+    }
+    return ensureMonths(next, key, addMonths(key, remaining), makeId)
+  }
+  if (source.tipo === 'fixa') {
+    return ensureMonths(next, key, next.mesesLista.at(-1), makeId)
+  }
+  return next
+}
+
 // Rebuild only unpaid future occurrences of this card's structured purchases.
 // Paid invoices are immutable here, and unrelated purchases are preserved.
 export function scheduleCard(state, key, card, previous = null, makeId = () => crypto.randomUUID()) {
@@ -64,13 +123,16 @@ export function scheduleCard(state, key, card, previous = null, makeId = () => c
   const dados = { ...state.dados, [key]: { ...state.dados[key] } }
   const ids = new Set([...(previous?.detalhes || []), ...details].map(d => d.origemId || d.id))
   for (const month of state.mesesLista.filter(m => m > key)) {
+    const target = findMatchingCard(dados[month].saidas, origin, card.desc)
+    if (!target || target.paga) continue
     dados[month] = { ...dados[month], saidas: dados[month].saidas.flatMap(row => {
-      if (row.tipo !== 'cartao' || (row.origemId || row.id) !== origin || row.paga) return [row]
+      if (row.id !== target.id) return [row]
       const removed = (row.detalhes || []).filter(d => d.automatic && ids.has(d.origemId || d.id))
       if (!removed.length) return [row]
       const remaining = row.detalhes.filter(d => !removed.includes(d))
+      const remainingTotal = remaining.reduce((sum, d) => sum + cents(d.valor), 0)
       const value = cents(row.valor) - removed.reduce((sum, d) => sum + cents(d.valor), 0)
-      return value <= 0 && !remaining.length ? [] : [{ ...row, valor: Math.max(1, value) / 100, detalhes: remaining }]
+      return value <= 0 && !remaining.length ? [] : [{ ...row, valor: Math.max(1, remainingTotal, value) / 100, detalhes: remaining }]
     }) }
   }
   dados[key].saidas = previous
@@ -80,9 +142,10 @@ export function scheduleCard(state, key, card, previous = null, makeId = () => c
     for (let offset = 1; offset <= (detail.parcelaTotal || 1) - (detail.parcelaAtual || 1); offset++) {
       const month = addMonths(key, offset)
       const existing = dados[month] || { entradas: [], saidas: [] }
-      const row = existing.saidas.find(s => s.tipo === 'cartao' && (s.origemId || s.id) === origin)
-      if (row?.paga || (state.cancellations || []).some(c => c.kind === 'saidas' && c.origin === origin && month >= c.from && month <= c.to)) continue
+      const row = findMatchingCard(existing.saidas, origin, card.desc)
+      if (row ? (row.paga || isCanceled(state, 'saidas', row.origemId || row.id, month)) : isCanceled(state, 'saidas', origin, month)) continue
       const nextDetail = { ...detail, id: makeId(), automatic: true, parcelaAtual: (detail.parcelaAtual || 1) + offset }
+      if (row && hasEquivalentDetail(row.detalhes, nextDetail)) continue
       const nextRow = row
         ? { ...row, valor: (cents(row.valor) + cents(detail.valor)) / 100, detalhes: [...(row.detalhes || []), nextDetail] }
         : { id: makeId(), origemId: origin, desc: card.desc, tipo: 'cartao', paga: false, valor: detail.valor, parcelaAtual: 1, parcelaTotal: 1, detalhes: [nextDetail] }

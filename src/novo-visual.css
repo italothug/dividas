@@ -2013,37 +2013,70 @@
       gap: 9px;
     }
 
-    /* Grade adaptativa de subcategoria: desktop em linha, mobile Nome 1fr + Valor/Parcelas em 2 colunas */
+    /* Grade adaptativa de subcategoria: desktop largo em 4 colunas, drawer/tablet em 1 + 3 colunas, celular estreito em 1 + 1 + 2 */
     .sub-builder-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 0.65fr) minmax(0, 0.65fr);
+      grid-template-columns: minmax(0, 1.8fr) minmax(136px, 1fr) minmax(60px, 0.55fr) minmax(60px, 0.55fr);
       gap: 8px;
+      align-items: end;
+    }
+
+    .sub-builder-grid .field-label {
+      height: 100%;
+      justify-content: space-between;
+    }
+
+    .vaul-panel .sub-builder-grid {
+      grid-template-columns: minmax(136px, 1.5fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+    }
+
+    .vaul-panel .sub-builder-name {
+      grid-column: 1 / -1;
     }
 
     @container section (max-width: 559px) {
       .sub-builder-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: minmax(136px, 1.5fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
       }
 
       .sub-builder-name {
         grid-column: 1 / -1;
       }
+    }
 
+    @container section (max-width: 390px) {
+      .sub-builder-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .sub-builder-name,
       .sub-builder-val {
         grid-column: 1 / -1;
       }
     }
 
     @media (max-width: 600px) {
-      .sub-builder-grid {
+      .sub-builder-grid,
+      .vaul-panel .sub-builder-grid {
+        grid-template-columns: minmax(136px, 1.5fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+      }
+
+      .sub-builder-name,
+      .vaul-panel .sub-builder-name {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 420px) {
+      .sub-builder-grid,
+      .vaul-panel .sub-builder-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
 
-      .sub-builder-name {
-        grid-column: 1 / -1;
-      }
-
-      .sub-builder-val {
+      .sub-builder-name,
+      .sub-builder-val,
+      .vaul-panel .sub-builder-name,
+      .vaul-panel .sub-builder-val {
         grid-column: 1 / -1;
       }
     }
